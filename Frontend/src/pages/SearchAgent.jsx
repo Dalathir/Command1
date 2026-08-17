@@ -1,18 +1,21 @@
 import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { COMPANIES, ANALOG_REQUESTS, CHAT_RESPONSES, SUGGESTIONS } from '../data/mockData';
+import { SUGGESTIONS, TZ_TEMPLATES } from '../data/mockData';
+import { chatWithAgent } from '../api/agent';
 import './SearchAgent.css';
-
-function findResponse(text) {
-  const lower = text.toLowerCase();
-  for (const [keyword, response] of Object.entries(CHAT_RESPONSES)) {
-    if (lower.includes(keyword)) return response;
-  }
-  return null;
-}
 
 function formatMessage(text) {
   return text.replace(/\n/g, '<br/>');
+}
+
+function mapServiceToTemplate(serviceName) {
+  if (!serviceName) return null;
+  const lower = serviceName.toLowerCase();
+  const t = TZ_TEMPLATES.find(tpl =>
+    tpl.name.toLowerCase().includes(lower.slice(0, 6)) ||
+    lower.includes(tpl.shortName.toLowerCase())
+  );
+  return t ? t.id : null;
 }
 
 export default function SearchAgent() {
@@ -32,48 +35,42 @@ export default function SearchAgent() {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages, isTyping]);
 
-  const handleSend = (text) => {
+  const handleSend = async (text) => {
     const query = text || input.trim();
-    if (!query) return;
+    if (!query || isTyping) return;
 
     setMessages(prev => [...prev, { role: 'user', text: query }]);
     setInput('');
     setIsTyping(true);
 
-    setTimeout(() => {
-      const response = findResponse(query);
-      if (response) {
-        const executorData = response.executors.map(id => COMPANIES.find(c => c.id === id)).filter(Boolean);
-        const analogCards = ANALOG_REQUESTS.filter(a =>
-          response.relatedServices.some(s => a.product.includes(s) || a.title.toLowerCase().includes(query.toLowerCase().slice(0, 5)))
-        ).slice(0, 3);
-
-        setMessages(prev => [
-          ...prev,
-          {
-            role: 'assistant',
-            type: 'service-response',
-            service: response.service,
-            description: response.description,
-            dataNeeds: response.dataNeeds,
-            relatedServices: response.relatedServices,
-            executors: executorData,
-            analogs: analogCards.length > 0 ? analogCards : ANALOG_REQUESTS.slice(0, 2),
-            tzType: response.templateId,
-          },
-        ]);
+    try {
+      const data = await chatWithAgent(query);
+      if (data.error) {
+        setMessages(prev => [...prev, {
+          role: 'assistant',
+          text: 'Произошла ошибка: ' + data.error,
+          suggestions: SUGGESTIONS,
+        }]);
       } else {
         setMessages(prev => [
           ...prev,
           {
             role: 'assistant',
-            text: 'Я пока не могу точно определить ваш запрос. Попробуйте переформулировать или выберите один из предложенных вариантов:',
-            suggestions: SUGGESTIONS,
+            type: 'rag-response',
+            data,
+            tzType: mapServiceToTemplate(data.draft?.service || data.services?.[0]?.name),
           },
         ]);
       }
+    } catch (err) {
+      setMessages(prev => [...prev, {
+        role: 'assistant',
+        text: 'Не удалось связаться с сервером. Проверьте, что Backend запущен (python main.py).',
+        suggestions: SUGGESTIONS,
+      }]);
+    } finally {
       setIsTyping(false);
-    }, 800);
+    }
   };
 
   const handleKeyDown = (e) => {
@@ -84,7 +81,7 @@ export default function SearchAgent() {
   };
 
   const goToConstructor = (tzType) => {
-    navigate(`/constructor?type=${tzType}`);
+    navigate(`/constructor${tzType ? `?type=${tzType}` : ''}`);
   };
 
   return (
@@ -97,8 +94,7 @@ export default function SearchAgent() {
                 <div className="avatar avatar-ai">
                   <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                     <rect x="3" y="11" width="18" height="10" rx="2"/><circle cx="12" cy="5" r="2"/>
-                    <path d="M12 7v4"/><line x1="8" y1="16" x2="8" y2="16"/>
-                    <line x1="16" y1="16" x2="16" y2="16"/>
+                    <path d="M12 7v4"/>
                   </svg>
                 </div>
               )}
@@ -115,8 +111,8 @@ export default function SearchAgent() {
                     ))}
                   </div>
                 )}
-                {msg.type === 'service-response' && (
-                  <ServiceResponse msg={msg} goToConstructor={goToConstructor} />
+                {msg.type === 'rag-response' && (
+                  <RagResponse data={msg.data} goToConstructor={goToConstructor} tzType={msg.tzType} />
                 )}
               </div>
             </div>
@@ -146,7 +142,7 @@ export default function SearchAgent() {
               placeholder="Опишите вашу задачу, например: «Нужно посчитать запасы по Новому месторождению»"
               rows={1}
             />
-            <button className="send-btn" onClick={() => handleSend()} disabled={!input.trim()}>
+            <button className="send-btn" onClick={() => handleSend()} disabled={!input.trim() || isTyping}>
               <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
                 <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
               </svg>
@@ -158,72 +154,83 @@ export default function SearchAgent() {
   );
 }
 
-function ServiceResponse({ msg, goToConstructor }) {
+function RagResponse({ data, goToConstructor, tzType }) {
+  const { summary, services, executors, recommendations, similar_works, related_services, draft } = data;
+
   return (
     <div className="service-response">
-      <div className="service-card">
-        <div className="service-card-header">
-          <div className="service-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#1a56db" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>
-            </svg>
-          </div>
-          <div>
-            <h4>{msg.service}</h4>
-            <p>{msg.description}</p>
-          </div>
-        </div>
-      </div>
+      {summary && <div className="rag-summary">{summary}</div>}
 
-      <div className="data-needs">
-        <h5>Необходимые исходные данные:</h5>
-        <ul>
-          {msg.dataNeeds.map((d, i) => <li key={i}>{d}</li>)}
-        </ul>
-      </div>
-
-      <div className="executors-section">
-        <h5>Рекомендуемые исполнители:</h5>
-        <div className="executors-grid">
-          {msg.executors.map((ex, i) => (
-            <div key={i} className="executor-card">
-              <div className="executor-avatar">{ex.id}</div>
-              <div className="executor-info">
-                <span className="executor-name">{ex.name}</span>
-                <span className="executor-meta">{ex.services.split(',').slice(0, 2).join(', ')}</span>
-                <span className="executor-rating">
-                  {'★'.repeat(ex.rating)}{'☆'.repeat(5 - ex.rating)}
-                </span>
-              </div>
+      {services && services.length > 0 && (
+        <div className="rag-section">
+          <h5>Подобранные услуги</h5>
+          {services.map((s, i) => (
+            <div key={i} className="rag-item">
+              <span className="rag-item-name">{s.name}</span>
+              <span className="rag-item-reason">{s.reason}</span>
             </div>
           ))}
         </div>
-      </div>
+      )}
 
-      {msg.relatedServices.length > 0 && (
-        <div className="related-services">
-          <h5>Связанные продукты:</h5>
-          <div className="related-chips">
-            {msg.relatedServices.map((s, i) => (
-              <span key={i} className="related-chip">{s}</span>
+      {executors && executors.length > 0 && (
+        <div className="rag-section">
+          <h5>Рекомендуемые исполнители</h5>
+          <div className="executors-grid">
+            {executors.map((ex, i) => (
+              <div key={i} className="executor-card">
+                <div className="executor-avatar">{ex.name?.slice(0, 3)}</div>
+                <div className="executor-info">
+                  <span className="executor-name">{ex.name}</span>
+                  <span className="executor-meta">{ex.reason}</span>
+                </div>
+              </div>
             ))}
           </div>
         </div>
       )}
 
-      {msg.analogs.length > 0 && (
-        <div className="analogs-section">
-          <h5>Аналогичные выполненные заявки:</h5>
-          {msg.analogs.map((a, i) => (
+      {recommendations && recommendations.length > 0 && (
+        <div className="rag-section">
+          <h5>Рекомендации по заполнению заявки</h5>
+          <ul className="rag-list">
+            {recommendations.map((r, i) => <li key={i}>{r}</li>)}
+          </ul>
+        </div>
+      )}
+
+      {similar_works && similar_works.length > 0 && (
+        <div className="rag-section">
+          <h5>Аналогичные выполненные работы</h5>
+          {similar_works.map((w, i) => (
             <div key={i} className="analog-item">
-              <span className="analog-title">{a.title}</span>
-              <span className="analog-meta">{a.executor} · {a.product} · {a.status}</span>
+              <span className="analog-title">{w}</span>
             </div>
           ))}
         </div>
       )}
 
-      <button className="create-tz-btn" onClick={() => goToConstructor(msg.tzType)}>
+      {related_services && related_services.length > 0 && (
+        <div className="rag-section">
+          <h5>Связанные услуги</h5>
+          <div className="related-chips">
+            {related_services.map((s, i) => <span key={i} className="related-chip">{s}</span>)}
+          </div>
+        </div>
+      )}
+
+      {draft && (draft.service || draft.scope || draft.deadline) && (
+        <div className="rag-section">
+          <h5>Черновик заявки</h5>
+          <div className="rag-draft">
+            <div className="rag-draft-row"><span>Услуга:</span><strong>{draft.service || '—'}</strong></div>
+            <div className="rag-draft-row"><span>Состав работ:</span><strong>{draft.scope || '—'}</strong></div>
+            <div className="rag-draft-row"><span>Срок:</span><strong>{draft.deadline || '—'}</strong></div>
+          </div>
+        </div>
+      )}
+
+      <button className="create-tz-btn" onClick={() => goToConstructor(tzType)}>
         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
           <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
           <polyline points="14 2 14 8 20 8"/>

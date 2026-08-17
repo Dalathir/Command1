@@ -33,6 +33,19 @@
 
 .service-response { display: flex; flex-direction: column; gap: 12px; min-width: 420px; }
 
+.rag-summary { background: #eff6ff; border: 1px solid #bfdbfe; border-radius: 10px; padding: 12px 16px; font-size: 14px; line-height: 1.5; color: #1e3a8a; }
+.rag-section { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 14px 16px; }
+.rag-section h5 { font-size: 13px; font-weight: 600; color: #374151; margin: 0 0 8px; }
+.rag-item { display: flex; flex-direction: column; padding: 6px 0; border-bottom: 1px solid #f3f4f6; }
+.rag-item:last-child { border-bottom: none; }
+.rag-item-name { font-size: 13px; font-weight: 600; color: #111827; }
+.rag-item-reason { font-size: 12px; color: #6b7280; }
+.rag-list { margin: 0; padding-left: 16px; font-size: 13px; color: #4b5563; }
+.rag-list li { margin-bottom: 4px; }
+.rag-draft { display: flex; flex-direction: column; gap: 6px; }
+.rag-draft-row { font-size: 13px; color: #4b5563; }
+.rag-draft-row span { color: #9ca3af; margin-right: 6px; }
+
 .service-card { background: #fff; border: 1px solid #e5e7eb; border-radius: 10px; padding: 16px; }
 .service-card-header { display: flex; gap: 12px; align-items: flex-start; }
 .service-icon { width: 40px; height: 40px; border-radius: 10px; background: #eff6ff; display: flex; align-items: center; justify-content: center; flex-shrink: 0; }
